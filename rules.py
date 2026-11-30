@@ -11,17 +11,47 @@ def is_inside(point, x1, y1, x2, y2):
     return x1 <= x <= x2 and y1 <= y <= y2
 
 
-def has_helmet(person_box, helmets):
+def _helmet_zone(person_box):
     x1, y1, x2, y2 = person_box
-    zone_bottom = y1 + (y2 - y1) * config.HELMET_ZONE_RATIO
-    return any(is_inside(box_center(h["box"]), x1, y1 - (y2 - y1) * 0.1, x2, zone_bottom) for h in helmets)
+    height = y2 - y1
+    return x1, y1 - height * 0.1, x2, y1 + height * config.HELMET_ZONE_RATIO
+
+
+def _vest_zone(person_box):
+    x1, y1, x2, y2 = person_box
+    height = y2 - y1
+    return x1, y1 + height * config.VEST_ZONE_TOP, x2, y1 + height * config.VEST_ZONE_BOTTOM
+
+
+def has_helmet(person_box, helmets):
+    zx1, zy1, zx2, zy2 = _helmet_zone(person_box)
+    return any(is_inside(box_center(h["box"]), zx1, zy1, zx2, zy2) for h in helmets)
 
 
 def has_vest(person_box, vests):
-    x1, y1, x2, y2 = person_box
-    top = y1 + (y2 - y1) * config.VEST_ZONE_TOP
-    bottom = y1 + (y2 - y1) * config.VEST_ZONE_BOTTOM
-    return any(is_inside(box_center(v["box"]), x1, top, x2, bottom) for v in vests)
+    zx1, zy1, zx2, zy2 = _vest_zone(person_box)
+    return any(is_inside(box_center(v["box"]), zx1, zy1, zx2, zy2) for v in vests)
+
+
+def _match_ppe_one_to_one(persons, items, zone_fn):
+    candidates = []
+    for p_idx, person in enumerate(persons):
+        zx1, zy1, zx2, zy2 = zone_fn(person["box"])
+        zcx, zcy = (zx1 + zx2) / 2, (zy1 + zy2) / 2
+        norm = max(zx2 - zx1, zy2 - zy1, 1.0)
+        for i_idx, item in enumerate(items):
+            cx, cy = box_center(item["box"])
+            if is_inside((cx, cy), zx1, zy1, zx2, zy2):
+                dist = ((cx - zcx) ** 2 + (cy - zcy) ** 2) ** 0.5 / norm
+                candidates.append((dist, p_idx, i_idx))
+
+    candidates.sort(key=lambda entry: entry[0])
+    matched_persons, used_items = set(), set()
+    for _, p_idx, i_idx in candidates:
+        if p_idx not in matched_persons and i_idx not in used_items:
+            matched_persons.add(p_idx)
+            used_items.add(i_idx)
+    return matched_persons
 
 
 def get_reason(missing_helmet, missing_vest):
@@ -39,10 +69,13 @@ def evaluate_ppe(detections, required_ppe):
     helmets = [d for d in detections if d["class_name"] == config.HELMET_CLASS]
     vests = [d for d in detections if d["class_name"] == config.VEST_CLASS]
 
+    with_helmet = _match_ppe_one_to_one(persons, helmets, _helmet_zone) if "helmet" in required_ppe else set()
+    with_vest = _match_ppe_one_to_one(persons, vests, _vest_zone) if "vest" in required_ppe else set()
+
     workers = []
-    for person in persons:
-        missing_helmet = "helmet" in required_ppe and not has_helmet(person["box"], helmets)
-        missing_vest = "vest" in required_ppe and not has_vest(person["box"], vests)
+    for idx, person in enumerate(persons):
+        missing_helmet = "helmet" in required_ppe and idx not in with_helmet
+        missing_vest = "vest" in required_ppe and idx not in with_vest
         reason = get_reason(missing_helmet, missing_vest)
         workers.append({
             "box": person["box"],
@@ -54,13 +87,17 @@ def evaluate_ppe(detections, required_ppe):
     return workers
 
 
-def update_temporal(workers, video_time, state, confirm_sec, cooldown_sec):
+def update_temporal(workers, video_time, state, confirm_sec, cooldown_sec, max_gap_sec=1.5):
     new_violations = []
     for worker in workers:
         track_id = worker["track_id"]
         if track_id is None:
             continue
-        info = state.setdefault(track_id, {"unsafe_since": None, "cooldown_until": -1.0})
+        info = state.setdefault(track_id, {"unsafe_since": None, "cooldown_until": -1.0, "last_seen": None})
+
+        if info["last_seen"] is not None and (video_time - info["last_seen"]) > max_gap_sec:
+            info["unsafe_since"] = None
+        info["last_seen"] = video_time
 
         if worker["status"] != "unsafe":
             info["unsafe_since"] = None

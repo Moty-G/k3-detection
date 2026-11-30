@@ -5,3 +5,4 @@ venv/
 Personal Protective Equipment - Combined Model.yolov8/
 *.tmp
 models/*.pt
+.streamlit/secrets.toml

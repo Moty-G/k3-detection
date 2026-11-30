@@ -118,19 +118,47 @@ k3-detection/
 ├── requirements.txt     # Daftar dependensi Python
 ├── packages.txt         # Paket sistem Linux (libgl1, libglib2.0-0) untuk cloud deploy
 ├── .gitignore           # Pengecualian cache, venv, & file model *.pt
+├── .streamlit/
+│   └── config.toml      # Batas unggahan Streamlit (100 MB)
 ├── models/
-│   └── yolo-9-e.pt      # File bobot model deteksi (tidak masuk ke Git)
+│   └── yolo-9-e.pt      # File bobot model deteksi (tidak masuk ke Git, diunduh otomatis saat deploy)
 └── README.md
 ```
 
 ---
 
-## Catatan Performa & Deployment
+## Deploy ke Streamlit Community Cloud (dengan Hugging Face Hub)
 
-- **Inferensi CPU:** Secara default, inferensi berjalan pada CPU (`device="cpu"` di `detector.py`) dengan ukuran input `imgsz=640`. Untuk video panjang atau perangkat tanpa GPU, gunakan **Mode proses video: Cepat** atau pertimbangkan model YOLO yang lebih ringan.
-- **Deployment (Linux / Streamlit Community Cloud):**
-  - File `packages.txt` sudah menyertakan `libgl1` dan `libglib2.0-0` yang dibutuhkan OpenCV di lingkungan Linux.
-  - Karena `models/*.pt` tidak di-commit ke Git (dan GitHub membatasi ukuran file >100 MB), sediakan mekanisme pengunduhan model eksternal (mis. Hugging Face / GitHub Releases) atau gunakan platform yang mendukung Git LFS / memori lebih besar jika memakai model berukuran besar.
+Karena file model `models/yolo-9-e.pt` tidak disimpan di GitHub (`.gitignore` & batas file 100 MB GitHub), aplikasi sudah dilengkapi **auto-download dari Hugging Face Hub** saat pertama kali dijalankan.
+
+### 1. Unggah Model ke Hugging Face Hub
+1. Buat akun / masuk di [huggingface.co](https://huggingface.co).
+2. Buat repositori baru bertipe **Model** (misalnya `username/k3-detection-model`, boleh **Public** atau **Private**).
+3. Masuk ke tab **Files and versions** -> **Add file** -> **Upload files**, lalu unggah `models/yolo-9-e.pt`.
+
+### 2. Push Proyek ke GitHub
+Pastikan seluruh perubahan sudah di-commit dan di-push ke repositori GitHub Anda (`.streamlit/secrets.toml` dan `models/*.pt` otomatis diabaikan oleh `.gitignore`).
+
+### 3. Deploy di Streamlit Community Cloud
+1. Buka [share.streamlit.io](https://share.streamlit.io) dan klik **Create app**.
+2. Pilih repositori GitHub, branch `main`, dan main file path **`app.py`**.
+3. Klik **Advanced settings**:
+   - Pilih **Python version: `3.11`**.
+   - Isi kolom **Secrets** dengan format TOML berikut:
+     ```toml
+     HF_REPO_ID = "username/k3-detection-model"
+     HF_FILENAME = "yolo-9-e.pt"
+     ```
+     *(Opsional — hanya jika repositori Hugging Face bersifat **Private**, tambahkan juga Access Token Read-only Anda:)*
+     ```toml
+     HF_TOKEN = "hf_xxxxxxxxxxxxxxxxxxxxxxxx"
+     ```
+     *(Alternatif: Anda juga bisa langsung mengisi `MODEL_URL = "https://huggingface.co/username/k3-detection-model/resolve/main/yolo-9-e.pt"`).*
+4. Klik **Deploy!**
+
+### Catatan Performa di Cloud
+- `requirements.txt` sudah dikonfigurasi ke **PyTorch CPU-only** (`--extra-index-url https://download.pytorch.org/whl/cpu`) dan `packages.txt` menyertakan `libgl1` & `libglib2.0-0` untuk lingkungan Linux.
+- Streamlit Community Cloud hanya menyediakan **CPU** dengan RAM terbatas (~1–2,7 GB). Untuk video panjang, pilih **Mode proses video: Cepat** di *Pengaturan Lanjutan* (atau gunakan model YOLO varian lebih ringan seperti `n`/`s` jika ingin proses lebih cepat).
 
 ---
 

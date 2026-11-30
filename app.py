@@ -13,9 +13,25 @@ from processor import process_image, process_video
 st.set_page_config(page_title="Deteksi K3 Konstruksi", layout="wide")
 
 
-@st.cache_resource
+def get_secret(key, default=""):
+    env_val = os.getenv(key)
+    if env_val:
+        return env_val
+    try:
+        return str(st.secrets.get(key, default))
+    except Exception:
+        return default
+
+
+@st.cache_resource(show_spinner=False)
 def get_model():
-    return load_model(config.MODEL_PATH)
+    return load_model(
+        model_path=config.MODEL_PATH,
+        model_url=get_secret("MODEL_URL"),
+        hf_repo_id=get_secret("HF_REPO_ID"),
+        hf_filename=get_secret("HF_FILENAME"),
+        hf_token=get_secret("HF_TOKEN"),
+    )
 
 
 def read_settings(kind=None):
@@ -85,19 +101,23 @@ def run_video(uploaded, model, settings):
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
         temp_file.write(uploaded.getbuffer())
         input_path = temp_file.name
+
     progress = st.progress(0.0, text="Memproses video...")
+    output_path = None
 
     def on_progress(current, total):
         progress.progress(min(current / total, 1.0), text=f"Frame ke-{current} dari {total}")
 
     try:
         output_path, summary, violations = process_video(input_path, model, settings, on_progress)
+        with open(output_path, "rb") as video_file:
+            video_bytes = video_file.read()
+        return video_bytes, summary, violations
     finally:
-        os.remove(input_path)
-    with open(output_path, "rb") as video_file:
-        video_bytes = video_file.read()
-    os.remove(output_path)
-    return video_bytes, summary, violations
+        progress.empty()
+        Path(input_path).unlink(missing_ok=True)
+        if output_path:
+            Path(output_path).unlink(missing_ok=True)
 
 
 def show_alert(violations):
@@ -108,7 +128,7 @@ def show_alert(violations):
 
 def show_result(result):
     if result["kind"] == "image":
-        st.image(result["media"], caption="Hasil deteksi", use_container_width=True)
+        st.image(result["media"], caption="Hasil deteksi", width="stretch")
         st.download_button("Unduh gambar hasil", result["download"], "hasil_deteksi.png", "image/png")
     else:
         st.video(result["media"])
@@ -126,28 +146,43 @@ def show_result(result):
         st.info("Tidak ada orang terdeteksi.")
 
 
-def show_violations(violations):
+def show_violations(violations, kind):
     if not violations:
         return
     st.subheader("Daftar & Bukti Pelanggaran")
+    if kind == "image":
+        table = pd.DataFrame([{
+            "Pekerja": f"#{idx}",
+            "Jenis pelanggaran": config.REASON_LABELS[v["violation_type"]],
+            "Confidence": v["confidence"],
+        } for idx, v in enumerate(violations, start=1)])
+        st.dataframe(table, width="stretch", hide_index=True)
+        return
+
     table = pd.DataFrame([{
         "Waktu video (detik)": v["video_time"],
         "ID pekerja": v["track_id"],
         "Jenis pelanggaran": config.REASON_LABELS[v["violation_type"]],
         "Confidence": v["confidence"],
     } for v in violations])
-    st.dataframe(table, use_container_width=True, hide_index=True)
+    st.dataframe(table, width="stretch", hide_index=True)
 
     columns = st.columns(3)
     for index, violation in enumerate(violations):
-        caption = f"{violation['video_time']} s - {config.REASON_LABELS[violation['violation_type']]}"
-        columns[index % 3].image(violation["evidence_image"], caption=caption, use_container_width=True)
+        worker_label = f" #{violation['track_id']}" if violation["track_id"] is not None else ""
+        caption = f"{violation['video_time']} s{worker_label} - {config.REASON_LABELS[violation['violation_type']]}"
+        columns[index % 3].image(violation["evidence_image"], caption=caption, width="stretch")
 
 
 st.title("Sistem Deteksi Keselamatan Kerja (K3) Konstruksi")
 st.caption("Unggah gambar atau video untuk memeriksa kelengkapan helm dan rompi keselamatan pekerja.")
 
 uploaded = st.file_uploader("1. Unggah gambar atau video", type=config.IMAGE_TYPES + config.VIDEO_TYPES)
+
+upload_id = f"{uploaded.name}:{uploaded.size}" if uploaded else None
+if upload_id != st.session_state.get("upload_id"):
+    st.session_state["upload_id"] = upload_id
+    st.session_state.pop("result", None)
 
 kind, error = (None, None)
 if uploaded:
@@ -158,22 +193,37 @@ if uploaded:
 settings = read_settings(kind)
 
 if st.button("Proses", type="primary", disabled=kind is None):
-    model = get_model()
     try:
+        with st.spinner("Memuat model deteksi (mengunduh otomatis jika belum tersedia)..."):
+            model = get_model()
         if kind == "image":
-            image, summary, violations = process_image(uploaded.getvalue(), model, settings)
-
-            download = cv2.imencode(".png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))[1].tobytes()
-            st.session_state["result"] = {"kind": kind, "media": image, "download": download, "summary": summary, "violations": violations}
+            with st.spinner("Memproses gambar..."):
+                image, summary, violations = process_image(uploaded.getvalue(), model, settings)
+                ok, encoded = cv2.imencode(".png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+                if not ok:
+                    raise RuntimeError("Gagal menyandikan gambar hasil deteksi.")
+                download = encoded.tobytes()
+            st.session_state["result"] = {
+                "kind": kind,
+                "media": image,
+                "download": download,
+                "summary": summary,
+                "violations": violations,
+            }
         else:
             video_bytes, summary, violations = run_video(uploaded, model, settings)
-            st.session_state["result"] = {"kind": kind, "media": video_bytes, "summary": summary, "violations": violations}
-    except ValueError as exc:
-        st.error(str(exc))
+            st.session_state["result"] = {
+                "kind": kind,
+                "media": video_bytes,
+                "summary": summary,
+                "violations": violations,
+            }
+    except Exception as exc:
+        st.error(f"Gagal memproses: {exc}")
         st.session_state.pop("result", None)
 
 result = st.session_state.get("result")
 if result:
     show_alert(result["violations"])
     show_result(result)
-    show_violations(result["violations"])
+    show_violations(result["violations"], result["kind"])
