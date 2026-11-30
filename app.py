@@ -18,14 +18,54 @@ def get_model():
     return load_model(config.MODEL_PATH)
 
 
-def read_settings():
+def read_settings(kind=None):
     st.sidebar.header("Parameter Deteksi")
-    ppe_label = st.sidebar.selectbox("APD wajib", list(config.REQUIRED_PPE_OPTIONS))
+    ppe_label = st.sidebar.selectbox(
+        "APD wajib",
+        list(config.REQUIRED_PPE_OPTIONS),
+        help="Pilih perlengkapan keselamatan yang wajib dikenakan pekerja di area kerja.",
+    )
+    video_disabled = kind == "image"
+    with st.sidebar.expander("Pengaturan Lanjutan", expanded=False):
+        confidence = st.slider(
+            "Confidence minimum",
+            0.1,
+            0.9,
+            config.DEFAULT_CONFIDENCE,
+            0.05,
+            help="Ambang keyakinan minimum model. Nilai lebih tinggi mengurangi salah deteksi, nilai lebih rendah lebih sensitif.",
+        )
+        st.divider()
+        st.caption("Pengaturan khusus video" + (" (nonaktif untuk gambar)" if video_disabled else ""))
+        confirm_seconds = st.number_input(
+            "Durasi konfirmasi (detik)",
+            0.0,
+            30.0,
+            config.DEFAULT_CONFIRM_SECONDS,
+            0.5,
+            disabled=video_disabled,
+            help="Lama status tidak aman harus bertahan terus-menerus sebelum dicatat sebagai pelanggaran.",
+        )
+        cooldown_seconds = st.number_input(
+            "Cooldown (detik)",
+            1.0,
+            120.0,
+            config.DEFAULT_COOLDOWN_SECONDS,
+            1.0,
+            disabled=video_disabled,
+            help="Jeda minimum sebelum pekerja yang sama dicatat melanggar kembali.",
+        )
+        speed_label = st.selectbox(
+            "Mode proses video",
+            list(config.SPEED_PRESETS),
+            disabled=video_disabled,
+            help="Seimbang: 1 dari 2 frame; Cepat: 1 dari 4 frame (lebih ringan di CPU); Akurat: semua frame.",
+        )
     return {
-        "confidence": st.sidebar.slider("Confidence minimum", 0.1, 0.9, config.DEFAULT_CONFIDENCE, 0.05),
-        "confirm_seconds": st.sidebar.number_input("Durasi konfirmasi (detik)", 0.0, 30.0, config.DEFAULT_CONFIRM_SECONDS, 0.5),
-        "cooldown_seconds": st.sidebar.number_input("Cooldown (detik)", 0.0, 120.0, config.DEFAULT_COOLDOWN_SECONDS, 1.0),
-        "frame_stride": st.sidebar.number_input("Frame stride", 1, 10, config.DEFAULT_FRAME_STRIDE),
+        "confidence": confidence,
+        "confirm_seconds": confirm_seconds,
+        "cooldown_seconds": cooldown_seconds,
+        "frame_stride": config.SPEED_PRESETS[speed_label],
         "imgsz": config.DEFAULT_IMGSZ,
         "required_ppe": config.REQUIRED_PPE_OPTIONS[ppe_label],
     }
@@ -107,7 +147,6 @@ def show_violations(violations):
 st.title("Sistem Deteksi Keselamatan Kerja (K3) Konstruksi")
 st.caption("Unggah gambar atau video untuk memeriksa kelengkapan helm dan rompi keselamatan pekerja.")
 
-settings = read_settings()
 uploaded = st.file_uploader("1. Unggah gambar atau video", type=config.IMAGE_TYPES + config.VIDEO_TYPES)
 
 kind, error = (None, None)
@@ -115,6 +154,8 @@ if uploaded:
     kind, error = validate_upload(uploaded)
     if error:
         st.error(error)
+
+settings = read_settings(kind)
 
 if st.button("Proses", type="primary", disabled=kind is None):
     model = get_model()

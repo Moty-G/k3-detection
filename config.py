@@ -1,7 +1,7 @@
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
-MODEL_PATH = ROOT_DIR / "models" / "best.pt"
+MODEL_PATH = ROOT_DIR / "models" / "yolo-9-e.pt"
 
 PERSON_CLASS = "person"
 HELMET_CLASS = "helmet"
@@ -26,6 +26,12 @@ REQUIRED_PPE_OPTIONS = {
     "Helm & rompi": ("helmet", "vest"),
     "Helm saja": ("helmet",),
     "Rompi saja": ("vest",),
+}
+
+SPEED_PRESETS = {
+    "Seimbang (disarankan)": DEFAULT_FRAME_STRIDE,
+    "Cepat": 4,
+    "Akurat": 1,
 }
 
 STATUS_COLORS = {
