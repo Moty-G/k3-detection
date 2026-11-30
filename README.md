@@ -1,22 +1,139 @@
 # Sistem Deteksi Keselamatan Kerja (K3) Konstruksi
 
-Aplikasi Streamlit satu halaman untuk menilai pekerja **Aman** / **Tidak Aman** berdasarkan helm dan rompi keselamatan, dengan konfirmasi temporal dan cooldown per ID pelacakan pada video.
+Aplikasi web berbasis **Streamlit** dan **Ultralytics YOLO** untuk mendeteksi kelengkapan Alat Pelindung Diri (**APD**) pekerja konstruksi pada **gambar** maupun **video**. Sistem mengevaluasi setiap pekerja menjadi status **Aman** atau **Tidak Aman** berdasarkan penggunaan **helm** dan **rompi keselamatan**, dilengkapi pelacakan ID pekerja, konfirmasi temporal, cooldown, serta bukti tangkapan layar pelanggaran.
 
-## Menjalankan
+---
 
+## Fitur Utama
+
+- **Deteksi Gambar & Video:** Mendukung unggahan gambar (`jpg`, `jpeg`, `png`) dan video (`mp4`, `avi`, `mov`) hingga `100 MB`.
+- **Aturan APD Fleksibel:** Pilihan aturan APD wajib sesuai zona kerja — **Helm & rompi**, **Helm saja**, atau **Rompi saja**.
+- **Pelacakan & Filter Temporal (Video):** Melacak setiap pekerja dengan ID unik, memverifikasi durasi ketidakpatuhan sebelum mencatat pelanggaran (*konfirmasi temporal*), serta menerapkan *cooldown* agar pekerja yang sama tidak dicatat berulang kali dalam jeda singkat.
+- **Laporan & Bukti Pelanggaran:** Menampilkan ringkasan metrik (total frame, jumlah pekerja, aman, tidak aman, total pelanggaran), tabel riwayat pelanggaran, galeri bukti gambar, serta tombol unduh hasil deteksi (`.png` / `.mp4` H.264).
+- **Pengaturan Lanjutan:** Konfigurasi *confidence minimum*, durasi konfirmasi, *cooldown*, dan mode kecepatan pemrosesan video langsung dari sidebar.
+
+---
+
+## Prasyarat
+
+- **Python 3.11** (direkomendasikan; teruji pada Python 3.11.7).
+- **pip** dan **Git**.
+- **File model YOLO (`.pt`)** yang memiliki kelas `person`, `helmet`, dan `safety-vest`.
+
+> **Penting:** Folder `models/*.pt` diabaikan oleh `.gitignore` sehingga file model **tidak ikut tersimpan di repositori Git**. Pastikan Anda menyiapkan file model secara manual sebelum menjalankan aplikasi.
+
+---
+
+## Cara Setup & Menjalankan (Lokal)
+
+### 1. Clone Repositori
 ```bash
-pip install -r requirements.txt
-streamlit run app.py
+git clone https://github.com/Moty-G/k3-detection.git
+cd k3-detection
 ```
 
-## Struktur
+### 2. Buat & Aktifkan Virtual Environment (`venv`)
+```bash
+python -m venv venv
+```
 
-- `app.py` — antarmuka Streamlit
-- `config.py` — konstanta & nilai default (Single Source of Truth)
-- `detector.py` — muat model & inferensi/tracking CPU
-- `rules.py` — evaluasi APD, filter temporal, cooldown
-- `processor.py` — pipeline gambar & video H.264
-- `packages.txt` — paket sistem untuk Streamlit Community Cloud
-- `models/best.pt` — model deteksi (kelas `person`, `helmet`, `safety-vest` dipakai)
+Aktifkan sesuai terminal/OS yang digunakan:
 
-Dataset: *Personal Protective Equipment — Combined Model* (Roboflow Universe, CC BY 4.0).
+- **Windows (PowerShell):**
+  ```powershell
+  .\venv\Scripts\Activate.ps1
+  ```
+  > Jika muncul error *"running scripts is disabled on this system"*, jalankan perintah berikut sekali untuk sesi terminal saat ini lalu ulangi aktivasi di atas:
+  > ```powershell
+  > Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+  > ```
+- **Windows (Command Prompt / CMD):**
+  ```cmd
+  venv\Scripts\activate.bat
+  ```
+- **Linux / macOS / Git Bash:**
+  ```bash
+  source venv/bin/activate
+  ```
+
+### 3. Instal Dependensi
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Siapkan File Model
+Buat folder `models/` (jika belum ada) lalu letakkan file model deteksi di:
+```text
+models/yolo-9-e.pt
+```
+Jika nama atau lokasi file model Anda berbeda, sesuaikan nilai `MODEL_PATH` pada `config.py`.
+
+### 5. Jalankan Aplikasi
+```bash
+streamlit run app.py
+```
+Buka tautan lokal yang tampil di terminal (umumnya `http://localhost:8501`).
+
+---
+
+## Cara Penggunaan & Parameter
+
+1. **Unggah gambar atau video** melalui panel utama.
+2. Pilih aturan **APD wajib** di sidebar sesuai kebutuhan area kerja.
+3. *(Opsional)* Buka **Pengaturan Lanjutan** di sidebar untuk menyesuaikan parameter berikut:
+
+| Parameter | Default | Berlaku Untuk | Keterangan |
+|---|---|---|---|
+| **APD wajib** | `Helm & rompi` | Gambar & Video | Pilihan APD yang diperiksa: `Helm & rompi`, `Helm saja`, atau `Rompi saja`. |
+| **Confidence minimum** | `0.40` | Gambar & Video | Ambang keyakinan minimum model (`0.10`–`0.90`). |
+| **Durasi konfirmasi (detik)** | `2.0` | Video | Lama status *Tidak Aman* bertahan terus-menerus sebelum dicatat sebagai pelanggaran. |
+| **Cooldown (detik)** | `10.0` | Video | Jeda minimum (`1.0`–`120.0` dtk) sebelum ID pekerja yang sama dicatat melanggar lagi. |
+| **Mode proses video** | `Seimbang` | Video | `Seimbang` (1 dari 2 frame), `Cepat` (1 dari 4 frame, lebih ringan di CPU), atau `Akurat` (semua frame). |
+
+4. Klik **Proses**, lalu tinjau hasil visual, ringkasan metrik, daftar & bukti pelanggaran, serta unduh hasilnya jika diperlukan.
+
+---
+
+## Cara Kerja Evaluasi APD
+
+- **Pencocokan Spasial (`rules.py`):**
+  - **Helm (`helmet`):** Titik tengah kotak helm harus berada pada zona atas pekerja (dari `-10%` hingga `33%` tinggi kotak `person`).
+  - **Rompi (`safety-vest`):** Titik tengah kotak rompi harus berada pada zona tubuh pekerja (`20%` hingga `75%` tinggi kotak `person`).
+- **Klasifikasi Status:**
+  - `Aman` — seluruh APD wajib terpenuhi.
+  - `Tidak Aman` — disertai alasan spesifik: `Tanpa helm`, `Tanpa rompi`, atau `Tanpa helm & rompi`.
+- **Filter Temporal (`update_temporal`):** Pada video, pelanggaran baru dicatat setelah pekerja berstatus *Tidak Aman* selama minimal `Durasi konfirmasi`, lalu dibatasi jeda `Cooldown` per `track_id`.
+
+---
+
+## Struktur Proyek
+
+```text
+k3-detection/
+├── app.py               # Antarmuka Streamlit & pengaturan parameter
+├── config.py            # Konstanta, path model, preset, & label (Single Source of Truth)
+├── detector.py          # Pembuatan instance YOLO & inferensi/tracking CPU
+├── rules.py             # Evaluasi spasial APD, filter temporal, & cooldown
+├── processor.py         # Pipeline pemrosesan gambar & video H.264
+├── requirements.txt     # Daftar dependensi Python
+├── packages.txt         # Paket sistem Linux (libgl1, libglib2.0-0) untuk cloud deploy
+├── .gitignore           # Pengecualian cache, venv, & file model *.pt
+├── models/
+│   └── yolo-9-e.pt      # File bobot model deteksi (tidak masuk ke Git)
+└── README.md
+```
+
+---
+
+## Catatan Performa & Deployment
+
+- **Inferensi CPU:** Secara default, inferensi berjalan pada CPU (`device="cpu"` di `detector.py`) dengan ukuran input `imgsz=640`. Untuk video panjang atau perangkat tanpa GPU, gunakan **Mode proses video: Cepat** atau pertimbangkan model YOLO yang lebih ringan.
+- **Deployment (Linux / Streamlit Community Cloud):**
+  - File `packages.txt` sudah menyertakan `libgl1` dan `libglib2.0-0` yang dibutuhkan OpenCV di lingkungan Linux.
+  - Karena `models/*.pt` tidak di-commit ke Git (dan GitHub membatasi ukuran file >100 MB), sediakan mekanisme pengunduhan model eksternal (mis. Hugging Face / GitHub Releases) atau gunakan platform yang mendukung Git LFS / memori lebih besar jika memakai model berukuran besar.
+
+---
+
+## Dataset
+
+Model dilatih menggunakan dataset *Personal Protective Equipment — Combined Model* (Roboflow Universe, lisensi **CC BY 4.0**), dengan kelas yang digunakan oleh sistem: `person`, `helmet`, dan `safety-vest`.
